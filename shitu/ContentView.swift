@@ -170,6 +170,14 @@ struct SidebarView: View {
                                 Image(systemName: "checkmark")
                                     .foregroundColor(.blue)
                             }
+                            
+                            Button(action: {
+                                deleteProject(project)
+                            }) {
+                                Image(systemName: "trash")
+                                    .foregroundColor(.red)
+                            }
+                            .buttonStyle(.borderless)
                         }
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -181,6 +189,14 @@ struct SidebarView: View {
             }
         }
         .listStyle(SidebarListStyle())
+    }
+    
+    private func deleteProject(_ project: Project) {
+        projectManager.deleteProject(project)
+        // 如果删除的是当前项目，切换到项目设置页面
+        if projectManager.currentProject == nil {
+            selectedTab = 0
+        }
     }
 }
 
@@ -301,6 +317,8 @@ struct ProjectSetupView: View {
             DispatchQueue.main.async {
                 _ = projectManager.createProject(name: projectName, directories: directories)
                 isScanning = false
+                // 清空已选择的目录，允许重新扫描
+                selectedDirectories.removeAll()
                 onProjectCreated()
             }
         }

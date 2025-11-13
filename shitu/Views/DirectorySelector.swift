@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct DirectorySelector: View {
     @Binding var selectedDirectories: [URL]
     @State private var isShowingPicker = false
+    @State private var errorMessage: String?
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -20,6 +21,19 @@ struct DirectorySelector: View {
                 .buttonStyle(.borderedProminent)
             }
             
+            if let errorMessage = errorMessage {
+                HStack {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundColor(.orange)
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                }
+                .padding(8)
+                .background(Color.orange.opacity(0.1))
+                .cornerRadius(6)
+            }
+            
             if selectedDirectories.isEmpty {
                 Text("未选择任何目录")
                     .foregroundColor(.secondary)
@@ -32,8 +46,14 @@ struct DirectorySelector: View {
                                 Image(systemName: "folder")
                                     .foregroundColor(.blue)
                                 
-                                Text(url.lastPathComponent)
-                                    .lineLimit(1)
+                                VStack(alignment: .leading) {
+                                    Text(url.lastPathComponent)
+                                        .lineLimit(1)
+                                    Text(url.path)
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                }
                                 
                                 Spacer()
                                 
@@ -67,10 +87,24 @@ struct DirectorySelector: View {
         ) { result in
             switch result {
             case .success(let urls):
+                errorMessage = nil
                 // 过滤掉已存在的目录
                 let newUrls = urls.filter { !selectedDirectories.contains($0) }
+                
+                // 尝试所有目录，即使没有权限也添加到列表中
+                // 让扫描器在扫描时处理权限问题
                 selectedDirectories.append(contentsOf: newUrls)
+                
+                // 检查哪些目录可能没有权限，但只是警告，不阻止添加
+                let fileManager = FileManager.default
+                let inaccessibleUrls = newUrls.filter { !fileManager.isReadableFile(atPath: $0.path) }
+                
+                if !inaccessibleUrls.isEmpty {
+                    let inaccessibleNames = inaccessibleUrls.map { $0.lastPathComponent }.joined(separator: ", ")
+                    errorMessage = "部分目录可能没有访问权限: \(inaccessibleNames)。扫描时可能会跳过这些目录中的文件。"
+                }
             case .failure(let error):
+                errorMessage = "选择目录失败: \(error.localizedDescription)"
                 print("选择目录失败: \(error)")
             }
         }
