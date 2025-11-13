@@ -122,6 +122,11 @@ struct ImageCardView: View {
             DispatchQueue.main.async {
                 self.thumbnail = thumbnail
                 self.isLoading = false
+                
+                // 如果缩略图加载失败，记录调试信息
+                if thumbnail == nil {
+                    print("缩略图加载失败: \(file.name)")
+                }
             }
         }
     }

@@ -116,8 +116,23 @@ class ImageScanner: ObservableObject {
     
     // 获取图片的缩略图
     func getThumbnail(for imageFile: ImageFile, size: CGSize = CGSize(width: 200, height: 200)) -> NSImage? {
-        guard let image = NSImage(contentsOfFile: imageFile.path) else { return nil }
+        let fileURL = URL(fileURLWithPath: imageFile.path)
         
+        // 尝试开始安全范围资源访问
+        let accessGranted = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessGranted {
+                fileURL.stopAccessingSecurityScopedResource()
+            }
+        }
+        
+        // 尝试加载图片
+        guard let image = loadImage(from: fileURL) else {
+            print("无法加载图片: \(imageFile.name)")
+            return nil
+        }
+        
+        // 生成缩略图
         let thumbnail = NSImage(size: size)
         thumbnail.lockFocus()
         
@@ -138,6 +153,29 @@ class ImageScanner: ObservableObject {
         thumbnail.unlockFocus()
         
         return thumbnail
+    }
+    
+    // 加载图片的辅助方法
+    private func loadImage(from url: URL) -> NSImage? {
+        // 首先尝试直接加载
+        if let image = NSImage(contentsOf: url) {
+            return image
+        }
+        
+        // 如果直接加载失败，尝试使用CGImageSource（特别是对于RAW格式）
+        if let imageSource = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let options = [
+                kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1024
+            ] as CFDictionary
+            
+            if let cgImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options) {
+                return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+            }
+        }
+        
+        return nil
     }
     
     // 删除图片文件

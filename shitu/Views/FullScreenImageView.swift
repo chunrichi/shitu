@@ -40,11 +40,47 @@ struct FullScreenImageView: View {
         return jpgFile ?? currentImageGroup.files.first
     }
     
+    // 当前显示的图片（使用ImageScanner加载）
+    private var currentNSImage: NSImage? {
+        guard let imageFile = currentImageFile else { return nil }
+        
+        let fileURL = URL(fileURLWithPath: imageFile.path)
+        
+        // 尝试开始安全范围资源访问
+        let accessGranted = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessGranted {
+                fileURL.stopAccessingSecurityScopedResource()
+            }
+        }
+        
+        // 尝试直接加载
+        if let image = NSImage(contentsOf: fileURL) {
+            return image
+        }
+        
+        // 如果直接加载失败，尝试使用CGImageSource（特别是对于RAW格式）
+        if let imageSource = CGImageSourceCreateWithURL(fileURL as CFURL, nil) {
+            let options = [
+                kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 4096
+            ] as CFDictionary
+            
+            if let cgImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options) {
+                return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+            }
+        }
+        
+        print("无法加载全屏图片: \(imageFile.name)")
+        return nil
+    }
+    
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             
-            if let imageFile = currentImageFile, let nsImage = NSImage(contentsOfFile: imageFile.path) {
+            if let nsImage = currentNSImage {
                 GeometryReader { geometry in
                     Image(nsImage: nsImage)
                         .resizable()
