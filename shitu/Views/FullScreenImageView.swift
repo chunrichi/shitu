@@ -18,6 +18,9 @@ struct FullScreenImageView: View {
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
     @State private var isLoading: Bool = true
+    @State private var currentImage: NSImage? = nil
+    @State private var preloadedImages: [Int: NSImage] = [:]
+    @State private var imageCache: [String: NSImage] = [:]
     
     // 获取所有图片组的扁平化数组
     private var allImageGroups: [(ImageGroup, Directory)] {
@@ -45,113 +48,187 @@ struct FullScreenImageView: View {
         return jpgFile ?? currentImageGroup.files.first
     }
     
-    // 当前显示的图片（使用ImageScanner加载）
-    private var currentNSImage: NSImage? {
-        guard let imageFile = currentImageFile else { return nil }
-        
+    // 异步加载图片
+    private func loadImageAsync(for imageFile: ImageFile, completion: @escaping (NSImage?) -> Void) {
         let fileURL = URL(fileURLWithPath: imageFile.path)
         
-        // 尝试开始安全范围资源访问
-        let accessGranted = fileURL.startAccessingSecurityScopedResource()
-        defer {
-            if accessGranted {
-                fileURL.stopAccessingSecurityScopedResource()
+        // 检查缓存
+        if let cachedImage = imageCache[imageFile.path] {
+            completion(cachedImage)
+            return
+        }
+        
+        DispatchQueue.global(qos: .userInitiated).async {
+            // 尝试开始安全范围资源访问
+            let accessGranted = fileURL.startAccessingSecurityScopedResource()
+            defer {
+                if accessGranted {
+                    fileURL.stopAccessingSecurityScopedResource()
+                }
             }
-        }
-        
-        // 尝试直接加载
-        if let image = NSImage(contentsOf: fileURL) {
-            return image
-        }
-        
-        // 如果直接加载失败，尝试使用CGImageSource（特别是对于RAW格式）
-        if let imageSource = CGImageSourceCreateWithURL(fileURL as CFURL, nil) {
-            let options = [
-                kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 4096
-            ] as CFDictionary
             
-            if let cgImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options) {
-                return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+            var loadedImage: NSImage?
+            
+            // 尝试直接加载
+            if let image = NSImage(contentsOf: fileURL) {
+                loadedImage = image
+            } else {
+                // 如果直接加载失败，尝试使用CGImageSource（特别是对于RAW格式）
+                if let imageSource = CGImageSourceCreateWithURL(fileURL as CFURL, nil) {
+                    let options = [
+                        kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 4096
+                    ] as CFDictionary
+                    
+                    if let cgImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options) {
+                        loadedImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+                    }
+                }
+            }
+            
+            // 缓存图片
+            if let image = loadedImage {
+                DispatchQueue.main.async {
+                    self.imageCache[imageFile.path] = image
+                }
+            }
+            
+            DispatchQueue.main.async {
+                completion(loadedImage)
             }
         }
+    }
+    
+    // 预加载相邻图片
+    private func preloadAdjacentImages() {
+        let indicesToPreload = [
+            currentImageIndex - 1, // 前一张
+            currentImageIndex + 1, // 后一张
+            currentImageIndex - 2, // 前两张
+            currentImageIndex + 2  // 后两张
+        ].filter { $0 >= 0 && $0 < allImageGroups.count }
         
-        print("无法加载全屏图片: \(imageFile.name)")
-        return nil
+        for index in indicesToPreload {
+            if preloadedImages[index] == nil {
+                if let imageFile = getImageFile(at: index) {
+                    loadImageAsync(for: imageFile) { image in
+                        if let image = image {
+                            self.preloadedImages[index] = image
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    // 获取指定索引的图片文件
+    private func getImageFile(at index: Int) -> ImageFile? {
+        guard index >= 0 && index < allImageGroups.count else { return nil }
+        let imageGroup = allImageGroups[index].0
+        let jpgFile = imageGroup.files.first { $0.format.lowercased() == "jpg" || $0.format.lowercased() == "jpeg" }
+        return jpgFile ?? imageGroup.files.first
+    }
+    
+    // 加载当前图片
+    private func loadCurrentImage() {
+        guard let imageFile = currentImageFile else {
+            isLoading = false
+            currentImage = nil
+            return
+        }
+        
+        // 检查预加载缓存
+        if let preloadedImage = preloadedImages[currentImageIndex] {
+            currentImage = preloadedImage
+            isLoading = false
+            return
+        }
+        
+        // 检查全局缓存
+        if let cachedImage = imageCache[imageFile.path] {
+            currentImage = cachedImage
+            isLoading = false
+            return
+        }
+        
+        // 异步加载
+        isLoading = true
+        loadImageAsync(for: imageFile) { image in
+            self.currentImage = image
+            self.isLoading = false
+        }
     }
     
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             
-            if isLoading {
-                // 加载状态
-                VStack {
-                    ProgressView()
-                        .scaleEffect(1.5)
-                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                    Text("加载中...")
-                        .foregroundColor(.white)
-                        .padding(.top, 16)
-                }
-            } else if let nsImage = currentNSImage {
-                // 图片显示
-                GeometryReader { geometry in
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .scaleEffect(scale)
-                        .offset(offset)
-                        .gesture(
-                            MagnificationGesture()
-                                .onChanged { value in
-                                    let delta = value / lastScale
-                                    lastScale = value
-                                    scale = min(max(scale * delta, 1.0), 5.0)
-                                }
-                                .onEnded { _ in
-                                    lastScale = 1.0
-                                }
-                        )
-                        .gesture(
-                            DragGesture()
-                                .onChanged { value in
-                                    offset = CGSize(
-                                        width: lastOffset.width + value.translation.width,
-                                        height: lastOffset.height + value.translation.height
-                                    )
-                                }
-                                .onEnded { _ in
-                                    lastOffset = offset
-                                }
-                        )
-                        .gesture(
-                            TapGesture(count: 2)
-                                .onEnded {
-                                    withAnimation(.spring()) {
-                                        if scale > 1.0 {
-                                            scale = 1.0
-                                            offset = .zero
-                                            lastOffset = .zero
-                                        } else {
-                                            scale = 2.0
+            // 图片显示区域
+            ZStack {
+                if let currentImage = currentImage, !isLoading {
+                    // 图片显示
+                    GeometryReader { geometry in
+                        Image(nsImage: currentImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .scaleEffect(scale)
+                            .offset(offset)
+                            .gesture(
+                                MagnificationGesture()
+                                    .onChanged { value in
+                                        let delta = value / lastScale
+                                        lastScale = value
+                                        scale = min(max(scale * delta, 1.0), 5.0)
+                                    }
+                                    .onEnded { _ in
+                                        lastScale = 1.0
+                                    }
+                            )
+                            .gesture(
+                                DragGesture()
+                                    .onChanged { value in
+                                        offset = CGSize(
+                                            width: lastOffset.width + value.translation.width,
+                                            height: lastOffset.height + value.translation.height
+                                        )
+                                    }
+                                    .onEnded { _ in
+                                        lastOffset = offset
+                                    }
+                            )
+                            .gesture(
+                                TapGesture(count: 2)
+                                    .onEnded {
+                                        withAnimation(.spring()) {
+                                            if scale > 1.0 {
+                                                scale = 1.0
+                                                offset = .zero
+                                                lastOffset = .zero
+                                            } else {
+                                                scale = 2.0
+                                            }
                                         }
                                     }
-                                }
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else {
-                // 加载失败状态
-                VStack {
-                    Image(systemName: "photo")
-                        .font(.system(size: 48))
-                        .foregroundColor(.white.opacity(0.5))
-                    Text("无法加载图片")
-                        .foregroundColor(.white.opacity(0.7))
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .transition(.opacity.combined(with: .scale(0.95)))
+                } else {
+                    // 加载状态
+                    VStack {
+                        ProgressView()
+                            .scaleEffect(1.5)
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        Text("加载中...")
+                            .foregroundColor(.white)
+                            .padding(.top, 16)
+                    }
+                    .transition(.opacity)
                 }
             }
+            .animation(.easeInOut(duration: 0.2), value: isLoading)
+            .animation(.easeInOut(duration: 0.3), value: currentImageIndex)
             
             // 顶部信息栏
             VStack {
@@ -240,20 +317,20 @@ struct FullScreenImageView: View {
                 currentImageIndex = initialIndex
             }
             
-            // 模拟图片加载延迟，确保图片完全加载
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                isLoading = false
-            }
+            // 加载当前图片
+            loadCurrentImage()
+            
+            // 预加载相邻图片
+            preloadAdjacentImages()
             
             // 添加全局键盘事件监听器
             setupKeyboardMonitor()
         }
         .onChange(of: currentImageIndex) {
-            // 切换图片时显示加载状态
-            isLoading = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                isLoading = false
-            }
+            // 切换图片时重置缩放和加载新图片
+            resetZoom()
+            loadCurrentImage()
+            preloadAdjacentImages()
         }
         .onKeyPress(.leftArrow) {
             previousImage()
@@ -307,13 +384,11 @@ struct FullScreenImageView: View {
     private func previousImage() {
         guard currentImageIndex > 0 else { return }
         currentImageIndex -= 1
-        resetZoom()
     }
     
     private func nextImage() {
         guard currentImageIndex < allImageGroups.count - 1 else { return }
         currentImageIndex += 1
-        resetZoom()
     }
     
     private func resetZoom() {
