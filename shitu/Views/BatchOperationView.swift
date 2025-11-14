@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import UniformTypeIdentifiers
 
 struct BatchOperationView: View {
     let project: Project
@@ -14,6 +15,8 @@ struct BatchOperationView: View {
     @State private var isConfirming = false
     @State private var operationInProgress = false
     @State private var operationResult: OperationResult?
+    @State private var destinationDirectory: URL?
+    @State private var isShowingDirectoryPicker = false
     
     enum OperationType: String, CaseIterable {
         case delete = "删除"
@@ -121,12 +124,28 @@ struct BatchOperationView: View {
                     Text("操作类型")
                         .font(.subheadline)
                     
-                    Picker("操作类型", selection: $operationType) {
+                    HStack(spacing: 0) {
                         ForEach(OperationType.allCases, id: \.self) { type in
-                            Text(type.description).tag(type)
+                            Button(action: {
+                                operationType = type
+                            }) {
+                                Text(type.description)
+                                    .font(.caption)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(operationType == type ? Color.blue : Color.gray.opacity(0.2))
+                                    .foregroundColor(operationType == type ? .white : .primary)
+                                    .cornerRadius(6)
+                            }
+                            .buttonStyle(.plain)
+                            
+                            if type != OperationType.allCases.last {
+                                Spacer().frame(width: 8)
+                            }
                         }
+                        
+                        Spacer()
                     }
-                    .pickerStyle(SegmentedPickerStyle())
                 }
                 
                 // 受影响文件统计
@@ -138,6 +157,33 @@ struct BatchOperationView: View {
                     Text("将影响 \(affectedCount) 个文件")
                         .font(.body)
                         .foregroundColor(affectedCount > 0 ? .primary : .secondary)
+                }
+                
+                // 目标目录选择（仅移动操作时显示）
+                if operationType == .move {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("目标目录")
+                            .font(.subheadline)
+                        
+                        HStack {
+                            if let destination = destinationDirectory {
+                                Text(destination.lastPathComponent)
+                                    .font(.caption)
+                                    .foregroundColor(.primary)
+                            } else {
+                                Text("未选择目录")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            
+                            Spacer()
+                            
+                            Button("选择目录") {
+                                isShowingDirectoryPicker = true
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
                 }
             }
             .padding()
@@ -194,7 +240,25 @@ struct BatchOperationView: View {
                 performBatchOperation()
             }
         } message: {
-            Text("您确定要\(operationType.description) \(getAffectedFilesCount()) 个文件吗？此操作不可撤销。")
+            if operationType == .move && destinationDirectory == nil {
+                Text("请先选择目标目录")
+            } else {
+                Text("您确定要\(operationType.description) \(getAffectedFilesCount()) 个文件吗？此操作不可撤销。")
+            }
+        }
+        .fileImporter(
+            isPresented: $isShowingDirectoryPicker,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    destinationDirectory = url
+                }
+            case .failure(let error):
+                print("目录选择失败: \(error.localizedDescription)")
+            }
         }
     }
     
@@ -252,12 +316,27 @@ struct BatchOperationView: View {
                 }
                 
             case .move:
-                // 移动功能暂未实现
-                operationResult = OperationResult(
-                    successCount: 0,
-                    failedCount: filesToProcess.count,
-                    message: "移动功能暂未实现"
-                )
+                if let destinationDirectory = destinationDirectory {
+                    let batchResult = fileManagerService.moveMultipleFiles(fileURLs: filesToProcess, destinationDirectory: destinationDirectory)
+                    operationResult = OperationResult(
+                        successCount: batchResult.successCount,
+                        failedCount: batchResult.failedCount,
+                        message: "批量移动完成: \(batchResult.successCount) 个成功, \(batchResult.failedCount) 个失败"
+                    )
+                    
+                    // 如果移动成功，更新项目中文件路径
+                    if batchResult.successCount > 0 {
+                        DispatchQueue.main.async {
+                            updateMovedFilesInProject(filesToProcess: filesToProcess, destinationDirectory: destinationDirectory, successCount: batchResult.successCount)
+                        }
+                    }
+                } else {
+                    operationResult = OperationResult(
+                        successCount: 0,
+                        failedCount: filesToProcess.count,
+                        message: "移动失败: 未选择目标目录"
+                    )
+                }
             }
             
             DispatchQueue.main.async {
@@ -292,6 +371,34 @@ struct BatchOperationView: View {
         
         // 移除空的目录
         project.directories.removeAll { $0.imageGroups.isEmpty }
+        
+        projectManager.updateProject(project)
+    }
+    
+    private func updateMovedFilesInProject(filesToProcess: [URL], destinationDirectory: URL, successCount: Int) {
+        guard var project = projectManager.currentProject else { return }
+        
+        // 创建一个映射来存储原始文件路径到新文件路径的对应关系
+        var movedFilePaths: [String: String] = [:]
+        
+        for fileURL in filesToProcess {
+            let newFileName = fileURL.lastPathComponent
+            let newFilePath = destinationDirectory.appendingPathComponent(newFileName).path
+            movedFilePaths[fileURL.path] = newFilePath
+        }
+        
+        // 遍历所有目录和图片组，更新已移动文件的路径
+        for directoryIndex in project.directories.indices {
+            for groupIndex in project.directories[directoryIndex].imageGroups.indices {
+                for fileIndex in project.directories[directoryIndex].imageGroups[groupIndex].files.indices {
+                    let file = project.directories[directoryIndex].imageGroups[groupIndex].files[fileIndex]
+                    if let newPath = movedFilePaths[file.path] {
+                        project.directories[directoryIndex].imageGroups[groupIndex].files[fileIndex].path = newPath
+                        project.directories[directoryIndex].imageGroups[groupIndex].files[fileIndex].name = URL(fileURLWithPath: newPath).lastPathComponent
+                    }
+                }
+            }
+        }
         
         projectManager.updateProject(project)
     }
