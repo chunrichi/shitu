@@ -11,6 +11,12 @@ import Foundation
 struct ContentView: View {
     @StateObject private var projectManager = ProjectManager()
     @StateObject private var imageScanner = ImageScanner()
+    @StateObject private var fileManagerService = FileManagerService()
+    
+    // 删除确认状态
+    @State private var isShowingDeleteConfirmation = false
+    @State private var imageGroupToDelete: ImageGroup?
+    @State private var deleteResult: FileOperationResult?
     
     @State private var selectedDirectories: [URL] = []
     @State private var isScanning = false
@@ -91,6 +97,30 @@ struct ContentView: View {
             }
         )
         .animation(.easeInOut(duration: 0.3), value: isShowingFullScreen)
+        // 删除确认对话框
+        .alert("确认删除", isPresented: $isShowingDeleteConfirmation) {
+            Button("取消", role: .cancel) {
+                imageGroupToDelete = nil
+                isShowingDeleteConfirmation = false
+            }
+            Button("删除", role: .destructive) {
+                performImageGroupDeletion()
+            }
+        } message: {
+            if let imageGroup = imageGroupToDelete {
+                Text("您确定要删除图片组 \"\(imageGroup.baseName)\" 及其所有文件吗？文件将被移动到垃圾桶。")
+            }
+        }
+        // 删除结果提示
+        .alert("删除结果", isPresented: .constant(deleteResult != nil)) {
+            Button("确定", role: .cancel) {
+                deleteResult = nil
+            }
+        } message: {
+            if let result = deleteResult {
+                Text(result.message)
+            }
+        }
         .sheet(isPresented: $isShowingBatchOperation) {
             if let project = projectManager.currentProject {
                 BatchOperationView(
@@ -103,6 +133,7 @@ struct ContentView: View {
                         }
                     }
                 )
+                .environmentObject(projectManager)
             }
         }
         .navigationTitle("识图 - 图片预览与处理")
@@ -131,14 +162,50 @@ struct ContentView: View {
     }
     
     private func deleteImageGroup(_ imageGroup: ImageGroup) {
-        guard var project = projectManager.currentProject else { return }
+        imageGroupToDelete = imageGroup
+        isShowingDeleteConfirmation = true
+    }
+    
+    private func performImageGroupDeletion() {
+        guard let imageGroup = imageGroupToDelete,
+              var project = projectManager.currentProject else { return }
         
-        // 从所有目录中删除该图片组
-        for directoryIndex in project.directories.indices {
-            project.directories[directoryIndex].imageGroups.removeAll { $0.id == imageGroup.id }
+        // 收集要删除的所有文件URL
+        var filesToDelete: [URL] = []
+        for directory in project.directories {
+            if let group = directory.imageGroups.first(where: { $0.id == imageGroup.id }) {
+                for file in group.files {
+                    let fileURL = URL(fileURLWithPath: file.path)
+                    filesToDelete.append(fileURL)
+                }
+            }
         }
         
-        projectManager.updateProject(project)
+        // 执行文件删除
+        let batchResult = fileManagerService.moveMultipleToTrash(fileURLs: filesToDelete)
+        
+        if batchResult.failedCount == 0 {
+            // 所有文件删除成功，从项目中移除图片组
+            for directoryIndex in project.directories.indices {
+                project.directories[directoryIndex].imageGroups.removeAll { $0.id == imageGroup.id }
+            }
+            projectManager.updateProject(project)
+            
+            deleteResult = FileOperationResult(
+                success: true,
+                message: "已删除 \(batchResult.successCount) 个文件到垃圾桶"
+            )
+        } else {
+            // 部分文件删除失败
+            deleteResult = FileOperationResult(
+                success: false,
+                message: "删除完成: \(batchResult.successCount) 个成功, \(batchResult.failedCount) 个失败"
+            )
+        }
+        
+        // 重置状态
+        imageGroupToDelete = nil
+        isShowingDeleteConfirmation = false
     }
 }
 

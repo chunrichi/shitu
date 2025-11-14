@@ -1,9 +1,13 @@
 import SwiftUI
+import Foundation
 
 struct BatchOperationView: View {
     let project: Project
     @Binding var isPresented: Bool
     let onOperationComplete: () -> Void
+    
+    @StateObject private var fileManagerService = FileManagerService()
+    @EnvironmentObject private var projectManager: ProjectManager
     
     @State private var selectedRating: Int = 0
     @State private var operationType: OperationType = .delete
@@ -215,33 +219,50 @@ struct BatchOperationView: View {
         operationResult = nil
         
         DispatchQueue.global(qos: .userInitiated).async {
-            let scanner = ImageScanner()
-            var successCount = 0
-            var failedCount = 0
+            // 收集要操作的文件URL
+            var filesToProcess: [URL] = []
             
-            // 这里需要实现具体的批量操作逻辑
-            // 由于文件操作需要谨慎，这里只模拟操作
-            
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                operationInProgress = false
-                
-                let totalCount = getAffectedFilesCount()
-                if totalCount > 0 {
-                    successCount = Int.random(in: totalCount/2...totalCount) // 模拟成功数量
-                    failedCount = totalCount - successCount
-                    
-                    operationResult = OperationResult(
-                        successCount: successCount,
-                        failedCount: failedCount,
-                        message: "批量\(operationType.description)操作完成"
-                    )
-                } else {
-                    operationResult = OperationResult(
-                        successCount: 0,
-                        failedCount: 0,
-                        message: "没有找到符合条件的文件"
-                    )
+            for directory in project.directories {
+                for imageGroup in directory.imageGroups {
+                    for file in imageGroup.files {
+                        if selectedRating == 0 || file.rating == selectedRating {
+                            let fileURL = URL(fileURLWithPath: file.path)
+                            filesToProcess.append(fileURL)
+                        }
+                    }
                 }
+            }
+            
+            var operationResult: OperationResult?
+            
+            switch operationType {
+            case .delete:
+                let batchResult = fileManagerService.moveMultipleToTrash(fileURLs: filesToProcess)
+                operationResult = OperationResult(
+                    successCount: batchResult.successCount,
+                    failedCount: batchResult.failedCount,
+                    message: "批量删除完成: \(batchResult.successCount) 个成功, \(batchResult.failedCount) 个失败"
+                )
+                
+                // 如果删除成功，从项目中移除对应的文件
+                if batchResult.successCount > 0 {
+                    DispatchQueue.main.async {
+                        removeDeletedFilesFromProject(filesToProcess: filesToProcess, successCount: batchResult.successCount)
+                    }
+                }
+                
+            case .move:
+                // 移动功能暂未实现
+                operationResult = OperationResult(
+                    successCount: 0,
+                    failedCount: filesToProcess.count,
+                    message: "移动功能暂未实现"
+                )
+            }
+            
+            DispatchQueue.main.async {
+                self.operationInProgress = false
+                self.operationResult = operationResult
                 
                 // 通知父视图更新
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
@@ -249,6 +270,30 @@ struct BatchOperationView: View {
                 }
             }
         }
+    }
+    
+    private func removeDeletedFilesFromProject(filesToProcess: [URL], successCount: Int) {
+        guard var project = projectManager.currentProject else { return }
+        
+        // 创建一个集合来存储成功删除的文件路径，便于快速查找
+        let deletedFilePaths = Set(filesToProcess.map { $0.path })
+        
+        // 遍历所有目录和图片组，移除已删除的文件
+        for directoryIndex in project.directories.indices {
+            for groupIndex in project.directories[directoryIndex].imageGroups.indices {
+                project.directories[directoryIndex].imageGroups[groupIndex].files.removeAll { file in
+                    deletedFilePaths.contains(file.path)
+                }
+            }
+            
+            // 移除空的图片组
+            project.directories[directoryIndex].imageGroups.removeAll { $0.files.isEmpty }
+        }
+        
+        // 移除空的目录
+        project.directories.removeAll { $0.imageGroups.isEmpty }
+        
+        projectManager.updateProject(project)
     }
 }
 
