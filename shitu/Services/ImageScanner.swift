@@ -17,89 +17,82 @@ class ImageScanner: ObservableObject {
         var scannedFiles = 0
         var skippedFiles = 0
         
+        // 尝试开始安全范围资源访问
+        let accessGranted = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessGranted {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        
+        // 尝试获取目录内容，即使没有权限也继续
+        let contents: [URL]
         do {
-            // 尝试开始安全范围资源访问
-            let accessGranted = url.startAccessingSecurityScopedResource()
-            defer {
-                if accessGranted {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
-            
-            // 尝试获取目录内容，即使没有权限也继续
-            let contents: [URL]
+            contents = try fileManager.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isRegularFileKey, .isReadableKey], options: [.skipsHiddenFiles])
+        } catch {
+            print("无法访问目录内容: \(error)")
+            // 即使无法访问目录，也返回一个空的目录对象
+            return Directory(name: directoryName, path: url.path, imageGroups: [])
+        }
+        
+        // 按文件名分组
+        var groupsDict: [String: [ImageFile]] = [:]
+        
+        for fileURL in contents {
             do {
-                contents = try fileManager.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isRegularFileKey, .isReadableKey], options: [.skipsHiddenFiles])
-            } catch {
-                print("无法访问目录内容: \(error)")
-                // 即使无法访问目录，也返回一个空的目录对象
-                return Directory(name: directoryName, path: url.path, imageGroups: [])
-            }
-            
-            // 按文件名分组
-            var groupsDict: [String: [ImageFile]] = [:]
-            
-            for fileURL in contents {
-                do {
-                    // 尝试获取文件信息
-                    let resourceValues = try fileURL.resourceValues(forKeys: [.isReadableKey, .isRegularFileKey])
-                    
-                    guard resourceValues.isReadable == true,
-                          resourceValues.isRegularFile == true else {
-                        skippedFiles += 1
-                        continue
-                    }
-                    
-                    let fileName = fileURL.lastPathComponent
-                    let fileExtension = fileURL.pathExtension.lowercased()
-                    
-                    // 检查是否是支持的图片格式
-                    guard supportedFormats.contains(fileExtension) else {
-                        skippedFiles += 1
-                        continue
-                    }
-                    
-                    // 获取基本文件名（不含扩展名）
-                    let baseName = (fileName as NSString).deletingPathExtension
-                    
-                    let imageFile = ImageFile(
-                        name: fileName,
-                        path: fileURL.path,
-                        format: fileExtension
-                    )
-                    
-                    if groupsDict[baseName] == nil {
-                        groupsDict[baseName] = []
-                    }
-                    groupsDict[baseName]?.append(imageFile)
-                    scannedFiles += 1
-                    
-                } catch {
-                    // 单个文件访问失败，跳过继续处理其他文件
+                // 尝试获取文件信息
+                let resourceValues = try fileURL.resourceValues(forKeys: [.isReadableKey, .isRegularFileKey])
+                
+                guard resourceValues.isReadable == true,
+                      resourceValues.isRegularFile == true else {
                     skippedFiles += 1
-                    print("无法访问文件 \(fileURL.lastPathComponent): \(error)")
                     continue
                 }
+                
+                let fileName = fileURL.lastPathComponent
+                let fileExtension = fileURL.pathExtension.lowercased()
+                
+                // 检查是否是支持的图片格式
+                guard supportedFormats.contains(fileExtension) else {
+                    skippedFiles += 1
+                    continue
+                }
+                
+                // 获取基本文件名（不含扩展名）
+                let baseName = (fileName as NSString).deletingPathExtension
+                
+                let imageFile = ImageFile(
+                    name: fileName,
+                    path: fileURL.path,
+                    format: fileExtension
+                )
+                
+                if groupsDict[baseName] == nil {
+                    groupsDict[baseName] = []
+                }
+                groupsDict[baseName]?.append(imageFile)
+                scannedFiles += 1
+                
+            } catch {
+                // 单个文件访问失败，跳过继续处理其他文件
+                skippedFiles += 1
+                print("无法访问文件 \(fileURL.lastPathComponent): \(error)")
+                continue
             }
-            
-            // 转换为ImageGroup数组
-            for (baseName, files) in groupsDict {
-                let imageGroup = ImageGroup(baseName: baseName, files: files)
-                imageGroups.append(imageGroup)
-            }
-            
-            // 按文件名排序
-            imageGroups.sort { $0.baseName < $1.baseName }
-            
-            print("扫描完成: \(directoryName) - 成功扫描 \(scannedFiles) 个文件，跳过 \(skippedFiles) 个文件")
-            
-            return Directory(name: directoryName, path: url.path, imageGroups: imageGroups)
-            
-        } catch {
-            print("扫描目录失败: \(error)")
-            // 即使有错误也返回部分结果，而不是完全失败
-            return Directory(name: directoryName, path: url.path, imageGroups: imageGroups)
         }
+        
+        // 转换为ImageGroup数组
+        for (baseName, files) in groupsDict {
+            let imageGroup = ImageGroup(baseName: baseName, files: files)
+            imageGroups.append(imageGroup)
+        }
+        
+        // 按文件名排序
+        imageGroups.sort { $0.baseName < $1.baseName }
+        
+        print("扫描完成: \(directoryName) - 成功扫描 \(scannedFiles) 个文件，跳过 \(skippedFiles) 个文件")
+        
+        return Directory(name: directoryName, path: url.path, imageGroups: imageGroups)
     }
     
     func scanMultipleDirectories(at urls: [URL]) -> [Directory] {

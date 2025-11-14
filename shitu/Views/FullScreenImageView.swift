@@ -336,7 +336,7 @@ struct FullScreenImageView: View {
     
     // 处理评分点击
     private func handleRatingTap(_ rating: Int) {
-        guard let currentImageFile = currentImageFile else { return }
+        guard currentImageFile != nil else { return }
         
         // 获取当前图片的实际评分（从项目数据中获取）
         let currentRating = getCurrentImageRating()

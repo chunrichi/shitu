@@ -347,37 +347,40 @@ struct ProjectSetupView: View {
                 }
                 .padding(.horizontal)
                 
-                // 现有项目
-                if !projectManager.projects.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("现有项目")
-                            .font(.headline)
-                        
-                        ForEach(projectManager.projects) { project in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(project.name)
-                                        .font(.body)
-                                    Text("\(project.directories.count) 个目录 • \(projectManager.currentProjectImageCount) 张图片")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
+                        // 现有项目
+                        if !projectManager.projects.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("现有项目")
+                                    .font(.headline)
                                 
-                                Spacer()
-                                
-                                Button("打开") {
-                                    projectManager.setCurrentProject(project)
-                                    onProjectCreated()
+                                ForEach(projectManager.projects) { project in
+                                    HStack {
+                                        VStack(alignment: .leading) {
+                                            Text(project.name)
+                                                .font(.body)
+                                            Text("\(project.directories.count) 个目录 • \(projectManager.currentProjectImageCount) 张图片")
+                                                .font(.caption)
+                                                .foregroundColor(.secondary)
+                                        }
+                                        
+                                        Spacer()
+                                        
+                                        Image(systemName: "chevron.right")
+                                            .foregroundColor(.secondary)
+                                            .font(.caption)
+                                    }
+                                    .padding()
+                                    .background(Color.gray.opacity(0.05))
+                                    .cornerRadius(8)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        projectManager.setCurrentProject(project)
+                                        onProjectCreated()
+                                    }
                                 }
-                                .buttonStyle(.bordered)
                             }
-                            .padding()
-                            .background(Color.gray.opacity(0.05))
-                            .cornerRadius(8)
+                            .padding(.horizontal)
                         }
-                    }
-                    .padding(.horizontal)
-                }
             }
             .padding(.bottom, 40)
         }
