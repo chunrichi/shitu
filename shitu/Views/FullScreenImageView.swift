@@ -18,8 +18,6 @@ struct FullScreenImageView: View {
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
     @State private var isLoading: Bool = true
-    @State private var showRatingAnimation: Bool = false
-    @State private var animationRating: Int = 0
     
     // 获取所有图片组的扁平化数组
     private var allImageGroups: [(ImageGroup, Directory)] {
@@ -290,14 +288,6 @@ struct FullScreenImageView: View {
             handleRatingTap(5)
             return .handled
         }
-        // 评分动画覆盖层
-        .overlay(
-            Group {
-                if showRatingAnimation {
-                    RatingAnimationOverlay(rating: animationRating)
-                }
-            }
-        )
         // 焦点管理 - 确保视图能够接收键盘事件
         .focusable()
         .focused($isFocused)
@@ -346,11 +336,6 @@ struct FullScreenImageView: View {
         
         // 更新项目中的评分
         updateImageRating(newRating)
-        
-        // 显示评分动画
-        if let newRating = newRating {
-            showRatingAnimation(rating: newRating)
-        }
     }
     
     // 获取当前图片的实际评分
@@ -390,16 +375,6 @@ struct FullScreenImageView: View {
         projectManager.updateProject(project)
     }
     
-    // 显示评分动画
-    private func showRatingAnimation(rating: Int) {
-        animationRating = rating
-        showRatingAnimation = true
-        
-        // 2秒后自动隐藏动画
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-            showRatingAnimation = false
-        }
-    }
     
     // 设置键盘事件监听器
     private func setupKeyboardMonitor() {
