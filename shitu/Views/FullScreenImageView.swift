@@ -251,13 +251,15 @@ struct FullScreenImageView: View {
                                 .font(.caption)
                                 .foregroundColor(.white.opacity(0.8))
                             
+                            // 显示所有可用格式，当前显示的格式用蓝色突出显示
                             ForEach(currentImageGroup.formats, id: \.self) { format in
+                                let isCurrentFormat = format.lowercased() == currentImageFile?.format.lowercased()
                                 Text(format)
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundColor(.white)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(Color.black.opacity(0.7))
+                                    .background(isCurrentFormat ? Color.blue.opacity(0.8) : Color.black.opacity(0.7))
                                     .cornerRadius(4)
                             }
                         }
