@@ -13,6 +13,7 @@ struct FullScreenImageView: View {
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
+    @State private var isLoading: Bool = true
     
     // 获取所有图片组的扁平化数组
     private var allImageGroups: [(ImageGroup, Directory)] {
@@ -80,7 +81,18 @@ struct FullScreenImageView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             
-            if let nsImage = currentNSImage {
+            if isLoading {
+                // 加载状态
+                VStack {
+                    ProgressView()
+                        .scaleEffect(1.5)
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                    Text("加载中...")
+                        .foregroundColor(.white)
+                        .padding(.top, 16)
+                }
+            } else if let nsImage = currentNSImage {
+                // 图片显示
                 GeometryReader { geometry in
                     Image(nsImage: nsImage)
                         .resizable()
@@ -127,6 +139,7 @@ struct FullScreenImageView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
+                // 加载失败状态
                 VStack {
                     Image(systemName: "photo")
                         .font(.system(size: 48))
@@ -210,6 +223,18 @@ struct FullScreenImageView: View {
             // 设置初始索引
             if let initialIndex = allImageGroups.firstIndex(where: { $0.0.id == initialImageGroup.id && $0.1.id == initialDirectory.id }) {
                 currentImageIndex = initialIndex
+            }
+            
+            // 模拟图片加载延迟，确保图片完全加载
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                isLoading = false
+            }
+        }
+        .onChange(of: currentImageIndex) {
+            // 切换图片时显示加载状态
+            isLoading = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                isLoading = false
             }
         }
         .onKeyPress(.leftArrow) {

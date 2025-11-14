@@ -72,17 +72,25 @@ struct ContentView: View {
                 }
             }
         }
-        .sheet(isPresented: $isShowingFullScreen) {
-            if let imageGroup = selectedImageGroup, let directory = selectedDirectory {
-                FullScreenImageView(
-                    imageGroups: getAllImageGroups(),
-                    directories: projectManager.currentProject?.directories ?? [],
-                    initialImageGroup: imageGroup,
-                    initialDirectory: directory,
-                    isPresented: $isShowingFullScreen
-                )
+        // 全屏图片预览 - 使用覆盖模式
+        .overlay(
+            Group {
+                if isShowingFullScreen, let imageGroup = selectedImageGroup, let directory = selectedDirectory {
+                    FullScreenImageView(
+                        imageGroups: getAllImageGroups(),
+                        directories: projectManager.currentProject?.directories ?? [],
+                        initialImageGroup: imageGroup,
+                        initialDirectory: directory,
+                        isPresented: $isShowingFullScreen
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                }
             }
-        }
+        )
+        .animation(.easeInOut(duration: 0.3), value: isShowingFullScreen)
         .sheet(isPresented: $isShowingBatchOperation) {
             if let project = projectManager.currentProject {
                 BatchOperationView(
