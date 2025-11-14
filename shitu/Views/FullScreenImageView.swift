@@ -2,18 +2,24 @@ import SwiftUI
 import AppKit
 
 struct FullScreenImageView: View {
+    @FocusState private var isFocused: Bool
+    @State private var keyMonitor: Any? = nil
     let imageGroups: [ImageGroup]
     let directories: [Directory]
     let initialImageGroup: ImageGroup
     let initialDirectory: Directory
     
     @Binding var isPresented: Bool
+    @ObservedObject var projectManager: ProjectManager
+    
     @State private var currentImageIndex: Int = 0
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
     @State private var isLoading: Bool = true
+    @State private var showRatingAnimation: Bool = false
+    @State private var animationRating: Int = 0
     
     // 获取所有图片组的扁平化数组
     private var allImageGroups: [(ImageGroup, Directory)] {
@@ -184,9 +190,20 @@ struct FullScreenImageView: View {
                     
                     Spacer()
                     
-                    Text("\(currentImageIndex + 1)/\(allImageGroups.count)")
-                        .font(.headline)
-                        .foregroundColor(.white)
+                    // 评分显示
+                    HStack(spacing: 12) {
+                        RatingStarsView(
+                            rating: getCurrentImageRating(),
+                            onRatingTap: { rating in
+                                handleRatingTap(rating)
+                            },
+                            size: 20
+                        )
+                        
+                        Text("\(currentImageIndex + 1)/\(allImageGroups.count)")
+                            .font(.headline)
+                            .foregroundColor(.white)
+                    }
                 }
                 .padding()
                 .background(Color.black.opacity(0.7))
@@ -229,6 +246,9 @@ struct FullScreenImageView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 isLoading = false
             }
+            
+            // 添加全局键盘事件监听器
+            setupKeyboardMonitor()
         }
         .onChange(of: currentImageIndex) {
             // 切换图片时显示加载状态
@@ -248,6 +268,49 @@ struct FullScreenImageView: View {
         .onKeyPress(.escape) {
             isPresented = false
             return .handled
+        }
+        // 数字键 1-5 评分
+        .onKeyPress(KeyEquivalent("1")) {
+            handleRatingTap(1)
+            return .handled
+        }
+        .onKeyPress(KeyEquivalent("2")) {
+            handleRatingTap(2)
+            return .handled
+        }
+        .onKeyPress(KeyEquivalent("3")) {
+            handleRatingTap(3)
+            return .handled
+        }
+        .onKeyPress(KeyEquivalent("4")) {
+            handleRatingTap(4)
+            return .handled
+        }
+        .onKeyPress(KeyEquivalent("5")) {
+            handleRatingTap(5)
+            return .handled
+        }
+        // 评分动画覆盖层
+        .overlay(
+            Group {
+                if showRatingAnimation {
+                    RatingAnimationOverlay(rating: animationRating)
+                }
+            }
+        )
+        // 焦点管理 - 确保视图能够接收键盘事件
+        .focusable()
+        .focused($isFocused)
+        .onAppear {
+            // 视图出现时自动获取焦点
+            DispatchQueue.main.async {
+                isFocused = true
+            }
+        }
+        .onDisappear {
+            // 视图消失时释放焦点并清理键盘监听器
+            isFocused = false
+            removeKeyboardMonitor()
         }
     }
     
@@ -270,6 +333,115 @@ struct FullScreenImageView: View {
             lastOffset = .zero
         }
     }
+    
+    // 处理评分点击
+    private func handleRatingTap(_ rating: Int) {
+        guard let currentImageFile = currentImageFile else { return }
+        
+        // 获取当前图片的实际评分（从项目数据中获取）
+        let currentRating = getCurrentImageRating()
+        
+        // 如果点击相同的评分，则删除评分；否则设置新评分
+        let newRating = currentRating == rating ? nil : rating
+        
+        // 更新项目中的评分
+        updateImageRating(newRating)
+        
+        // 显示评分动画
+        if let newRating = newRating {
+            showRatingAnimation(rating: newRating)
+        }
+    }
+    
+    // 获取当前图片的实际评分
+    private func getCurrentImageRating() -> Int? {
+        guard let project = projectManager.currentProject else { return nil }
+        
+        // 查找当前图片在项目数据中的实际评分
+        for directory in project.directories {
+            for imageGroup in directory.imageGroups {
+                if imageGroup.id == currentImageGroup.id {
+                    if let imageFile = imageGroup.files.first(where: { $0.id == currentImageFile?.id }) {
+                        return imageFile.rating
+                    }
+                }
+            }
+        }
+        
+        return nil
+    }
+    
+    // 更新图片评分
+    private func updateImageRating(_ rating: Int?) {
+        guard var project = projectManager.currentProject else { return }
+        
+        // 更新所有同名图片的评分
+        for directoryIndex in project.directories.indices {
+            for groupIndex in project.directories[directoryIndex].imageGroups.indices {
+                if project.directories[directoryIndex].imageGroups[groupIndex].id == currentImageGroup.id {
+                    for fileIndex in project.directories[directoryIndex].imageGroups[groupIndex].files.indices {
+                        project.directories[directoryIndex].imageGroups[groupIndex].files[fileIndex].rating = rating
+                    }
+                }
+            }
+        }
+        
+        // 保存到项目
+        projectManager.updateProject(project)
+    }
+    
+    // 显示评分动画
+    private func showRatingAnimation(rating: Int) {
+        animationRating = rating
+        showRatingAnimation = true
+        
+        // 2秒后自动隐藏动画
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            showRatingAnimation = false
+        }
+    }
+    
+    // 设置键盘事件监听器
+    private func setupKeyboardMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+            handleKeyEvent(event)
+            return event
+        }
+    }
+    
+    // 处理键盘事件
+    private func handleKeyEvent(_ event: NSEvent) {
+        guard !isLoading else { return }
+        
+        switch event.keyCode {
+        case 123: // 左箭头
+            previousImage()
+        case 124: // 右箭头
+            nextImage()
+        case 53: // ESC键
+            isPresented = false
+        case 18: // 数字键1
+            handleRatingTap(1)
+        case 19: // 数字键2
+            handleRatingTap(2)
+        case 20: // 数字键3
+            handleRatingTap(3)
+        case 21: // 数字键4
+            handleRatingTap(4)
+        case 23: // 数字键5
+            handleRatingTap(5)
+        default:
+            break
+        }
+    }
+    
+    // 清理键盘监听器
+    private func removeKeyboardMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+    }
 }
 
 #Preview {
@@ -288,12 +460,17 @@ struct FullScreenImageView: View {
     
     let sampleDirectory = Directory(name: "摄影作品", path: "/path/to/photos", imageGroups: sampleGroups)
     
+    let projectManager = ProjectManager()
+    let project = Project(name: "测试项目", directories: [sampleDirectory])
+    projectManager.currentProject = project
+    
     return FullScreenImageView(
         imageGroups: sampleGroups,
         directories: [sampleDirectory],
         initialImageGroup: sampleGroups[0],
         initialDirectory: sampleDirectory,
-        isPresented: .constant(true)
+        isPresented: .constant(true),
+        projectManager: projectManager
     )
     .frame(width: 800, height: 600)
 }

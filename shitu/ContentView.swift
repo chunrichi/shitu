@@ -81,7 +81,8 @@ struct ContentView: View {
                         directories: projectManager.currentProject?.directories ?? [],
                         initialImageGroup: imageGroup,
                         initialDirectory: directory,
-                        isPresented: $isShowingFullScreen
+                        isPresented: $isShowingFullScreen,
+                        projectManager: projectManager
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.black)
