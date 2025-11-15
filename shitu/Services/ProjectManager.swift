@@ -15,11 +15,28 @@ class ProjectManager: ObservableObject {
     
     // 创建新项目
     func createProject(name: String, directories: [Directory] = []) -> Project {
-        let project = Project(name: name, directories: directories)
+        var project = Project(name: name, directories: directories)
+        // 更新扫描后的总图片数量
+        project.updateLastTotalImageCount()
         currentProject = project
         projects.append(project)
         saveProjects()
         return project
+    }
+    
+    // 添加处理操作记录
+    func addProcessedOperation(operationType: OperationType, fileCount: Int, description: String = "") {
+        guard var project = currentProject else { return }
+        let operation = ProcessedOperation(operationType: operationType, fileCount: fileCount, description: description)
+        project.addProcessedOperation(operation)
+        updateProject(project)
+    }
+    
+    // 更新扫描后的统计数据
+    func updateScanStatistics() {
+        guard var project = currentProject else { return }
+        project.updateLastTotalImageCount()
+        updateProject(project)
     }
     
     // 添加目录到当前项目
@@ -72,7 +89,14 @@ class ProjectManager: ObservableObject {
         
         do {
             let decoder = JSONDecoder()
-            projects = try decoder.decode([Project].self, from: data)
+            var loadedProjects = try decoder.decode([Project].self, from: data)
+            
+            // 确保每个项目的数据一致性
+            for i in loadedProjects.indices {
+                loadedProjects[i].ensureDataConsistency()
+            }
+            
+            projects = loadedProjects
         } catch {
             print("加载项目失败: \(error)")
         }

@@ -5,12 +5,44 @@ struct Project: Codable, Identifiable {
     var name: String
     var directories: [Directory]
     var createdAt: Date
+    var lastTotalImageCount: Int
+    var totalProcessedCount: Int
+    var processedOperations: [ProcessedOperation]
     
     init(name: String, directories: [Directory] = []) {
         self.id = UUID()
         self.name = name
         self.directories = directories
         self.createdAt = Date()
+        self.lastTotalImageCount = 0
+        self.totalProcessedCount = 0
+        self.processedOperations = []
+    }
+    
+    // 计算当前总图片数量
+    var totalImageCount: Int {
+        return directories.reduce(0) { $0 + $1.imageGroups.reduce(0) { $0 + $1.files.count } }
+    }
+    
+    // 计算总处理张数（删除+移动）
+    var calculatedTotalProcessedCount: Int {
+        return processedOperations.reduce(0) { $0 + $1.fileCount }
+    }
+    
+    // 添加处理操作记录
+    mutating func addProcessedOperation(_ operation: ProcessedOperation) {
+        processedOperations.append(operation)
+        totalProcessedCount = calculatedTotalProcessedCount
+    }
+    
+    // 确保数据一致性 - 在加载后重新计算处理总数
+    mutating func ensureDataConsistency() {
+        totalProcessedCount = calculatedTotalProcessedCount
+    }
+    
+    // 更新扫描后的总图片数量
+    mutating func updateLastTotalImageCount() {
+        lastTotalImageCount = totalImageCount
     }
 }
 
@@ -66,4 +98,26 @@ struct ImageFile: Codable, Identifiable {
         self.path = path
         self.format = format
     }
+}
+
+struct ProcessedOperation: Codable, Identifiable {
+    let id: UUID
+    let operationType: OperationType
+    let fileCount: Int
+    let timestamp: Date
+    let description: String
+    
+    init(operationType: OperationType, fileCount: Int, description: String = "") {
+        self.id = UUID()
+        self.operationType = operationType
+        self.fileCount = fileCount
+        self.timestamp = Date()
+        self.description = description
+    }
+}
+
+enum OperationType: String, Codable {
+    case delete = "删除"
+    case move = "移动"
+    case scan = "扫描"
 }

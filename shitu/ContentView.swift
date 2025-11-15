@@ -191,6 +191,13 @@ struct ContentView: View {
             }
             projectManager.updateProject(project)
             
+            // 记录删除操作
+            projectManager.addProcessedOperation(
+                operationType: .delete,
+                fileCount: batchResult.successCount,
+                description: "删除图片组: \(imageGroup.baseName)"
+            )
+            
             deleteResult = FileOperationResult(
                 success: true,
                 message: "已删除 \(batchResult.successCount) 个文件到垃圾桶"
@@ -358,7 +365,10 @@ struct ProjectSetupView: View {
                                         VStack(alignment: .leading) {
                                             Text(project.name)
                                                 .font(.body)
-                                            Text("\(project.directories.count) 个目录 • \(projectManager.currentProjectImageCount) 张图片")
+                                            Text("\(project.directories.count) 个目录 • 上次总张数: \(project.lastTotalImageCount)")
+                                                .font(.caption)
+                                                .foregroundColor(.secondary)
+                                            Text("总处理张数: \(project.totalProcessedCount)")
                                                 .font(.caption)
                                                 .foregroundColor(.secondary)
                                         }
